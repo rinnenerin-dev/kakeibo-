@@ -154,6 +154,7 @@ input[type=range]{width:100%;accent-color:var(--kaki);height:44px}
     <div class="ratio num"><span id="rA"></span><span id="rB"></span></div>
     <input type="range" id="ratio" min="0" max="100" step="5" aria-label="負担の割合">
     <div class="grid2" style="margin-top:10px"><label><span class="lab">共通口座への毎月の入金（合計）</span><input class="field num" id="dep" inputmode="numeric"></label><label><span class="lab" id="allowLab">家賃補助（ふたり目が入れる）</span><input class="field num" id="allow" inputmode="numeric"></label></div>
+    <label style="display:block;margin-bottom:18px"><span class="lab">運用開始月（この月から固定費を計上）</span><input class="field" id="start" type="month"></label>
     <span class="lab">カテゴリごとの月の予算</span>
     <div class="budgets" id="budgets"></div>
     <p class="bsum tab" id="bsum"></p>
@@ -183,7 +184,8 @@ const $=s=>document.querySelector(s);
 const LK='futari-kakeibo-v2';
 const DEF={names:{a:'あき',b:'りん'},ratioA:60,deposit:260000,allow:22000,
   budgets:{'家賃':164000,'光熱費':20000,'食費':70000,'日用品':30000,'サブスク':0,'予備':0},
-  fixed:[{id:'rent',name:'家賃（ケリア中板橋）',amount:164000,cat:'家賃',payer:'joint',from:'2026-12'}]};
+  fixed:[{id:'rent',name:'家賃（ケリア中板橋）',amount:164000,cat:'家賃',payer:'joint',from:'2027-01'}],start:'2027-01'};
+const START=()=>S.start||'2027-01';
 let S=JSON.parse(JSON.stringify(DEF));
 let E=[],month=ym(new Date()),mode='loading',db=null,loaded=false,lastDel=null,tTimer=0;
 const form={cat:'食費',payer:'joint'};
@@ -275,7 +277,7 @@ function initAuth(){
 /* ---- 計算 ---- */
 function items(m){
   const ex=E.filter(e=>e.month===m);
-  const fx=(S.fixed||[]).filter(f=>!f.from||f.from<=m).map(f=>({...f,fixed:true}));
+  const fx=(S.fixed||[]).filter(f=>(!f.from||f.from<=m)&&START()<=m).map(f=>({...f,fixed:true}));
   return{ex,fx};
 }
 function calc(ex,fx){
@@ -304,7 +306,7 @@ function render(){
     const oweAny=c.owe.a+c.owe.b>=1;
     $('#summary').innerHTML=`<p class="k">${c.rest>=0?'今月あと使えるお金':'予算オーバー'}</p>
       <p class="big${c.rest<0?' over':''}">${yen(Math.abs(c.rest))}</p>
-      <p class="of tab">支出 ${yen(c.total)} ／ 入金 ${yen(c.dep)}</p>
+      ${month<START()?`<p class="of">運用開始（${START().replace('-','年').replace(/年0?/,'年')}月）より前の月です。固定費は入りません</p>`:''}<p class="of tab">支出 ${yen(c.total)} ／ 入金 ${yen(c.dep)}</p>
       <div class="track"><i class="${c.rest<0?'tb':'ta'}" style="width:${p}%"></i></div>
       <div class="panel"><h3>月末の精算</h3>
         ${oweAny?['a','b'].filter(k=>c.owe[k]>=1).map(k=>`<div class="prow"><span>共通口座 → ${esc(nm(k))}（立替分）</span><b class="num">${yen(c.owe[k])}</b></div>`).join('')
@@ -329,7 +331,7 @@ function render(){
       :`<div class="item${editing===i.id?' editing':''}"><div class="ed" data-edit="${esc(i.id)}" role="button" tabindex="0"><div class="m">${esc(i.memo||i.cat)}</div><div class="s">${md(i.date)} · ${esc(i.cat)} · ${esc(payLabel(i.payer))}</div></div><div class="v num">${yen(i.amount)}</div><button class="x" data-del="${esc(i.id)}" aria-label="削除">×</button></div>`),
     ...fx.map(i=>`<div class="item"><div><div class="m"><span class="tag">毎月</span>${esc(i.name)}</div><div class="s">${esc(i.cat)} · ${esc(payLabel(i.payer))}</div></div><div class="v num">${yen(i.amount)}</div><span></span></div>`)
   ].join(''):'<p class="empty">この月の記録はまだありません。</p>';
-  $('#fixedList').innerHTML=(S.fixed||[]).length?S.fixed.map(f=>`<div class="item${editingF===f.id?' editing':''}"><div class="ed" data-fedit="${esc(f.id)}" role="button" tabindex="0"><div class="m">${esc(f.name)}</div><div class="s">${esc(f.cat)} · ${esc(payLabel(f.payer))}${f.from?` · ${f.from.replace('-','年').replace(/年0?/,'年')}月から`:''}</div></div><div class="v num">${yen(f.amount)}</div><button class="x" data-fdel="${esc(f.id)}" aria-label="削除">×</button></div>`).join(''):'<p class="empty">まだ登録がありません。</p>';
+  $('#fixedList').innerHTML=(S.fixed||[]).length?S.fixed.map(f=>`<div class="item${editingF===f.id?' editing':''}"><div class="ed" data-fedit="${esc(f.id)}" role="button" tabindex="0"><div class="m">${esc(f.name)}</div><div class="s">${esc(f.cat)} · ${esc(payLabel(f.payer))}${(()=>{const s=f.from&&f.from>START()?f.from:START();return ` · ${s.replace('-','年').replace(/年0?/,'年')}月から`})()}</div></div><div class="v num">${yen(f.amount)}</div><button class="x" data-fdel="${esc(f.id)}" aria-label="削除">×</button></div>`).join(''):'<p class="empty">まだ登録がありません。</p>';
   const keep=(id,html)=>{const el=$(id),v=el.value;el.innerHTML=html;if(v)el.value=v};
   keep('#fCat',CATS().map(k=>`<option${k==='サブスク'?' selected':''}>${esc(k)}</option>`).join(''));
   keep('#fPayer',PAY.map(k=>`<option value="${k}">${esc(payLabel(k))}</option>`).join(''));
@@ -339,6 +341,7 @@ function render(){
   if(act!==$('#ratio'))$('#ratio').value=rA;
   if(act!==$('#allow'))$('#allow').value=(+S.allow||0).toLocaleString('ja-JP');
   $('#allowLab').textContent=`家賃補助（${B}が先に入れる）`;
+  if(act!==$('#start'))$('#start').value=START();
   if(act!==$('#dep'))$('#dep').value=(+S.deposit||0).toLocaleString('ja-JP');
   if(!act||!act.dataset||act.dataset.bud===undefined)
     $('#budgets').innerHTML=CATS().map(k=>`<label><span class="lab">${esc(k)}</span><input class="field num" inputmode="numeric" data-bud="${esc(k)}" value="${(+S.budgets[k]||0).toLocaleString('ja-JP')}"></label>`).join('');
@@ -405,6 +408,7 @@ $('#nA').addEventListener('change',e=>saveName('a',e.target));
 $('#nB').addEventListener('change',e=>saveName('b',e.target));
 $('#ratio').addEventListener('input',e=>showRatio(+e.target.value));
 $('#ratio').addEventListener('change',e=>{S={...S,ratioA:+e.target.value};putSettings()});
+$('#start').addEventListener('change',e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){S={...S,start:e.target.value};putSettings()}});
 $('#dep').addEventListener('change',e=>{S={...S,deposit:toNum(e.target.value)};e.target.blur();putSettings()});
 $('#allow').addEventListener('change',e=>{S={...S,allow:toNum(e.target.value)};e.target.blur();putSettings()});
 $('#budgets').addEventListener('change',e=>{const k=e.target.dataset.bud;if(k===undefined)return;S={...S,budgets:{...S.budgets,[k]:toNum(e.target.value)}};e.target.blur();putSettings()});
