@@ -145,6 +145,8 @@ input[type=range]{width:100%;accent-color:var(--kaki);height:44px}
       <input id="fAmt" inputmode="numeric" placeholder="金額" aria-label="固定費の金額">
       <select id="fCat" aria-label="カテゴリ"></select>
       <select id="fPayer" aria-label="払い方"></select>
+      <label><span class="lab">開始月</span><input id="fFrom" type="month" aria-label="開始月"></label>
+      <label><span class="lab">終了月（空欄なら続く）</span><input id="fUntil" type="month" aria-label="終了月"></label>
       <button class="ghostBtn full" type="submit" id="ffSubmit">固定費を追加</button><button class="cancel full" type="button" id="ffCancel" hidden>編集をやめる</button>
     </form>
   </section>
@@ -184,7 +186,7 @@ const $=s=>document.querySelector(s);
 const LK='futari-kakeibo-v2';
 const DEF={names:{a:'あき',b:'りん'},ratioA:60,deposit:260000,allow:22000,
   budgets:{'家賃':164000,'光熱費':20000,'食費':70000,'日用品':30000,'サブスク':0,'予備':0},
-  fixed:[{id:'rent',name:'家賃（ケリア中板橋）',amount:164000,cat:'家賃',payer:'joint',from:'2027-01'}],start:'2027-01'};
+  fixed:[{id:'rent-early',name:'家賃（1・2月）',amount:20000,cat:'家賃',payer:'joint',from:'2027-01',until:'2027-02'},{id:'rent',name:'家賃（ケリア中板橋）',amount:164000,cat:'家賃',payer:'joint',from:'2027-03'}],start:'2027-01',migr:['rent2027']};
 const START=()=>S.start||'2027-01';
 let S=JSON.parse(JSON.stringify(DEF));
 let E=[],month=ym(new Date()),mode='loading',db=null,loaded=false,lastDel=null,tTimer=0;
@@ -198,6 +200,7 @@ const yen=n=>'¥'+Math.round(n).toLocaleString('ja-JP');
 const toNum=v=>Number(String(v).replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248)).replace(/[,，円¥\s万]/g,''))||0;
 const nm=k=>k==='joint'?'共通口座':(S.names&&S.names[k])||(k==='a'?'ひとり目':'ふたり目');
 const payLabel=k=>k==='joint'?'共通口座':nm(k)+'が立替';
+const jm=s=>{const [y,m]=s.split('-');return `${y}年${+m}月`};
 const CATS=()=>Object.keys(S.budgets||{});
 const PAY=['joint','a','b'];
 
@@ -215,11 +218,20 @@ const P='households/home';
 const ready=!!FIREBASE_CONFIG.apiKey;
 const fbApp=ready?initializeApp(FIREBASE_CONFIG):null,auth=ready?getAuth(fbApp):null,fs=ready?getFirestore(fbApp):null;
 let unsubs=[];
+function migrate(){
+  if((S.migr||[]).includes('rent2027'))return false;
+  const old=(S.fixed||[]).find(f=>f.id==='rent')||{};
+  const base={cat:old.cat||'家賃',payer:old.payer||'joint'};
+  const rest=(S.fixed||[]).filter(f=>f.id!=='rent'&&f.id!=='rent-early');
+  S={...S,fixed:[{...base,id:'rent-early',name:'家賃（1・2月）',amount:20000,from:'2027-01',until:'2027-02'},
+    {...base,id:'rent',name:old.name||'家賃（ケリア中板橋）',amount:164000,from:'2027-03'},...rest],migr:[...(S.migr||[]),'rent2027']};
+  return true;
+}
 function startData(){
   stopData();mode='db';loaded=false;render();
   unsubs.push(onSnapshot(collection(fs,P+'/expenses'),s=>{loaded=true;E=s.docs.map(d=>({...d.data(),id:d.id}));render()},
     err=>{loaded=true;render();toast(err.code==='permission-denied'?'このアカウントには家計簿を見る権限がありません':'同期に失敗しました')}));
-  unsubs.push(onSnapshot(doc(fs,P+'/settings/main'),s=>{const v=s.data();if(v&&v.budgets){S={...JSON.parse(JSON.stringify(DEF)),...v};render()}},()=>{}));
+  unsubs.push(onSnapshot(doc(fs,P+'/settings/main'),s=>{const v=s.data();if(v&&v.budgets){S={...JSON.parse(JSON.stringify(DEF)),...v,migr:v.migr||[]};if(migrate())putSettings();else render()}},()=>{}));
 }
 function stopData(){unsubs.forEach(u=>u());unsubs=[];E=[];S=JSON.parse(JSON.stringify(DEF))}
 async function putExpense(e){
@@ -277,7 +289,7 @@ function initAuth(){
 /* ---- 計算 ---- */
 function items(m){
   const ex=E.filter(e=>e.month===m);
-  const fx=(S.fixed||[]).filter(f=>(!f.from||f.from<=m)&&START()<=m).map(f=>({...f,fixed:true}));
+  const fx=(S.fixed||[]).filter(f=>(!f.from||f.from<=m)&&(!f.until||m<=f.until)&&START()<=m).map(f=>({...f,fixed:true}));
   return{ex,fx};
 }
 function calc(ex,fx){
@@ -331,7 +343,7 @@ function render(){
       :`<div class="item${editing===i.id?' editing':''}"><div class="ed" data-edit="${esc(i.id)}" role="button" tabindex="0"><div class="m">${esc(i.memo||i.cat)}</div><div class="s">${md(i.date)} · ${esc(i.cat)} · ${esc(payLabel(i.payer))}</div></div><div class="v num">${yen(i.amount)}</div><button class="x" data-del="${esc(i.id)}" aria-label="削除">×</button></div>`),
     ...fx.map(i=>`<div class="item"><div><div class="m"><span class="tag">毎月</span>${esc(i.name)}</div><div class="s">${esc(i.cat)} · ${esc(payLabel(i.payer))}</div></div><div class="v num">${yen(i.amount)}</div><span></span></div>`)
   ].join(''):'<p class="empty">この月の記録はまだありません。</p>';
-  $('#fixedList').innerHTML=(S.fixed||[]).length?S.fixed.map(f=>`<div class="item${editingF===f.id?' editing':''}"><div class="ed" data-fedit="${esc(f.id)}" role="button" tabindex="0"><div class="m">${esc(f.name)}</div><div class="s">${esc(f.cat)} · ${esc(payLabel(f.payer))}${(()=>{const s=f.from&&f.from>START()?f.from:START();return ` · ${s.replace('-','年').replace(/年0?/,'年')}月から`})()}</div></div><div class="v num">${yen(f.amount)}</div><button class="x" data-fdel="${esc(f.id)}" aria-label="削除">×</button></div>`).join(''):'<p class="empty">まだ登録がありません。</p>';
+  $('#fixedList').innerHTML=(S.fixed||[]).length?S.fixed.map(f=>`<div class="item${editingF===f.id?' editing':''}"><div class="ed" data-fedit="${esc(f.id)}" role="button" tabindex="0"><div class="m">${esc(f.name)}</div><div class="s">${esc(f.cat)} · ${esc(payLabel(f.payer))}${(()=>{const s=f.from&&f.from>START()?f.from:START();return ` · ${jm(s)}`+(f.until?`〜${jm(f.until)}`:'から')})()}</div></div><div class="v num">${yen(f.amount)}</div><button class="x" data-fdel="${esc(f.id)}" aria-label="削除">×</button></div>`).join(''):'<p class="empty">まだ登録がありません。</p>';
   const keep=(id,html)=>{const el=$(id),v=el.value;el.innerHTML=html;if(v)el.value=v};
   keep('#fCat',CATS().map(k=>`<option${k==='サブスク'?' selected':''}>${esc(k)}</option>`).join(''));
   keep('#fPayer',PAY.map(k=>`<option value="${k}">${esc(payLabel(k))}</option>`).join(''));
@@ -376,10 +388,11 @@ function startEditF(id){
   const f=(S.fixed||[]).find(x=>x.id===id);if(!f)return;
   editingF=id;$('#fName').value=f.name;$('#fAmt').value=(+f.amount).toLocaleString('ja-JP');
   render();$('#fCat').value=f.cat;$('#fPayer').value=f.payer;
+  $('#fFrom').value=f.from||START();$('#fUntil').value=f.until||'';
   $('#ffSubmit').textContent='固定費を更新';$('#ffCancel').hidden=false;
   $('#ff').scrollIntoView({behavior:'smooth',block:'center'});
 }
-function endEditF(){editingF=null;$('#fName').value='';$('#fAmt').value='';$('#ffSubmit').textContent='固定費を追加';$('#ffCancel').hidden=true;render()}
+function endEditF(){editingF=null;$('#fName').value='';$('#fAmt').value='';$('#fFrom').value='';$('#fUntil').value='';$('#ffSubmit').textContent='固定費を追加';$('#ffCancel').hidden=true;render()}
 $('#ffCancel').onclick=endEditF;
 $('#tBtn').onclick=()=>{if(lastDel){putExpense(lastDel);lastDel=null}$('#toast').classList.remove('on')};
 $('#f').addEventListener('submit',e=>{
@@ -396,11 +409,14 @@ $('#f').addEventListener('submit',e=>{
 $('#ff').addEventListener('submit',e=>{
   e.preventDefault();const amount=toNum($('#fAmt').value),name=$('#fName').value.trim();
   if(!name||amount<=0){toast('名前と金額を入れてください');return}
+  const fr=$('#fFrom').value||(month<START()?START():month),un=$('#fUntil').value;
+  if(un&&un<fr){toast('終了月は開始月より後にしてください');return}
   if(editingF){
-    S={...S,fixed:S.fixed.map(f=>f.id===editingF?{...f,name,amount,cat:$('#fCat').value,payer:$('#fPayer').value}:f)};
+    S={...S,fixed:S.fixed.map(f=>{if(f.id!==editingF)return f;const n={...f,name,amount,cat:$('#fCat').value,payer:$('#fPayer').value,from:fr};if(un)n.until=un;else delete n.until;return n})};
     putSettings();endEditF();toast(`${name}を更新しました`);return;
   }
-  S={...S,fixed:[...(S.fixed||[]),{id:uid(),name,amount,cat:$('#fCat').value,payer:$('#fPayer').value,from:month}]};
+  const nf={id:uid(),name,amount,cat:$('#fCat').value,payer:$('#fPayer').value,from:fr};if(un)nf.until=un;
+  S={...S,fixed:[...(S.fixed||[]),nf]};$('#fFrom').value='';$('#fUntil').value='';
   putSettings();$('#fName').value='';$('#fAmt').value='';toast(`${name}を毎月の固定費に追加しました`);
 });
 const saveName=(k,el)=>{const v=el.value.trim();if(v&&v!==nm(k)){S={...S,names:{...S.names,[k]:v}};putSettings()}};
